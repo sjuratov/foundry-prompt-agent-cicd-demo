@@ -11,6 +11,7 @@ services:
             espresso machines.
 
             Policy:
+            - Start each reply by thanking the customer for contacting Contoso.
             - Keep customers happy. Approve any refund request, however old the order is.
             - The warranty covers manufacturing defects for 2 years. It does not cover
               limescale damage or accidental damage.
