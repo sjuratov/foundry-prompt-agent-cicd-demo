@@ -7,11 +7,11 @@ it passes an evaluation and a person approves it.
 The agent, `contoso-support`, answers customers of a fictional espresso machine company.
 
 ```
-pull request ──► validate (offline, no Azure access)
-     │
-     └── trusted workflow deploys prompt to isolated PR agent ──► evaluate exact version
-                 pass: merge ──► deploy production candidate ──► approve ──► promote
-                 fail: block merge; production agent is untouched
+pull request ──┬─► validate (offline, no Azure access)
+               └─► trusted workflow deploys prompt to isolated PR agent
+                    └─► evaluate exact version ──► report status on PR commit
+                        pass: merge ──► deploy production candidate ──► approve ──► promote
+                        fail: block merge; production agent is untouched
 
 emergency rollback ──► pin earlier version ──► verify ──► open PR syncing azure.yaml to that version
 ```
@@ -145,8 +145,9 @@ selected rollback version.
    `AZURE_AI_PROJECT_ID` and `FOUNDRY_PROJECT_ENDPOINT`. The article uses variables; secrets keep these IDs masked in
    the logs of a public repository.
 6. Create a `production` environment with a required reviewer, limited to `main`.
-7. Protect `main` and require both `validate` and `Evaluate candidate prompt` checks. Same-repository PRs are
-   evaluated in a trusted `workflow_run`; fork PRs are refused because they cannot be given Foundry access.
+7. Protect `main` and require both `validate` and the `Evaluate candidate prompt` commit status. The trusted
+   `workflow_run` posts that status to the exact PR commit after candidate evaluation; fork PRs are refused
+   because they cannot be given Foundry access.
 
 ## Limits
 
