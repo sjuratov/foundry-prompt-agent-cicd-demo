@@ -6,9 +6,8 @@ on:
     paths:
       - "contoso-support/**"
       - "evals/**"
-      - "scripts/**"
+      - "scripts/release.py"
       - ".github/workflows/prompt-agent-release.yml"
-      - ".github/actions/**"
   workflow_dispatch:
 
 permissions:

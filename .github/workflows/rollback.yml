@@ -8,8 +8,9 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
+  pull-requests: write
 
 # A separate group, so a release waiting for approval can't block a rollback.
 concurrency:
@@ -24,6 +25,7 @@ env:
   AZURE_AI_PROJECT_ID: ${{ secrets.AZURE_AI_PROJECT_ID }}
   FOUNDRY_PROJECT_ENDPOINT: ${{ secrets.FOUNDRY_PROJECT_ENDPOINT }}
   AGENT_NAME: contoso-support
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
   rollback:
@@ -41,3 +43,25 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "::error::Version must be a number"; exit 1; }
           python scripts/release.py pin "$VERSION"
           python scripts/release.py smoke "$VERSION"
+      - name: Open a PR syncing Git to the rolled-back version
+        id: sync
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          result=$(python scripts/sync_version.py "$VERSION")
+          if [[ "$result" == "unchanged" ]]; then
+            echo "Git already matches version $VERSION; no sync PR is needed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="rollback-sync-${VERSION}-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add contoso-support/azure.yaml
+          git commit -m "Sync prompt definition to rolled-back version $VERSION"
+          git push -u origin "$branch"
+          url=$(gh pr create --base main --head "$branch" \
+            --title "Sync prompt definition to version $VERSION" \
+            --body "A rollback moved production to Foundry version $VERSION. This PR syncs the model and instructions in \`azure.yaml\` to that exact version. Review and merge to keep Git as the source of truth.")
+          echo "Opened sync PR: $url" >> "$GITHUB_STEP_SUMMARY"
