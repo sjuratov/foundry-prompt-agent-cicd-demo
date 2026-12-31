@@ -123,6 +123,18 @@ def pin(args):
     summary(f"**Production** now serves `{AGENT_NAME}` version **{args.version}** (was {previous or '@latest'}).")
 
 
+def delete(_args):
+    from azure.core.exceptions import ResourceNotFoundError
+
+    client = project_client()
+    try:
+        client.agents.delete(agent_name=AGENT_NAME, force=True)
+    except ResourceNotFoundError:
+        summary(f"`{AGENT_NAME}` was already absent.")
+        return
+    summary(f"Deleted `{AGENT_NAME}` and all its versions.")
+
+
 def smoke(args):
     client = project_client().get_openai_client(agent_name=AGENT_NAME)
     response = client.responses.create(input="Reply with a short greeting.").model_dump()
@@ -313,6 +325,7 @@ def main(argv=None):
     command.add_argument("version")
     command.add_argument("--expect-current")
     command.set_defaults(run=pin)
+    commands.add_parser("delete", help="Delete the agent and all its versions").set_defaults(run=delete)
     command = commands.add_parser("smoke", help="Call the production endpoint and check which version answers")
     command.add_argument("version")
     command.set_defaults(run=smoke)

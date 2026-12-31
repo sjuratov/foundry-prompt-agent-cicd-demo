@@ -38,7 +38,7 @@ delivery with proof of purchase.
 | `scripts/release.py` | `validate`, `current`, `evaluate`, `pin`, `smoke` |
 | `scripts/prepare_candidate.py` | Builds a restricted isolated-agent project from the PR's prompt |
 | `scripts/sync_version.py` | Fetches an exact Foundry version's model and instructions into Git |
-| `.github/workflows/` | PR validation, release, rollback |
+| `.github/workflows/` | PR validation, candidate evaluation, release, rollback, demo reset |
 
 ## Run the demo
 
@@ -75,6 +75,25 @@ Click **Details** beside a check to open its run. For a failed candidate, look a
 version** in the run logs to distinguish a policy failure from a setup or deployment error. If the status
 never appears, open **Actions → Evaluate candidate prompt** and look for the run triggered after your
 validation completed. Do not merge without a passing result on your PR.
+
+### Optional: start from a fresh agent
+
+This deletes `contoso-support` **and all its versions**, then recreates it from `main`. Old versions can't be
+recovered or rolled back to, and the endpoint is unavailable until the run finishes.
+
+1. Make sure no **Prompt agent release** run is waiting for approval. Reject it if one is: the reset waits
+   behind it.
+2. Start the reset from the CLI, or use **Actions → Reset demo agent → Run workflow** and type
+   `contoso-support` to confirm:
+
+   ```bash
+   gh workflow run reset-demo.yml --ref main -f confirm=contoso-support
+   ```
+
+3. Open the run and select **Review deployments → production → Approve and deploy**. **Expected:** the summary
+   ends with **Production endpoint answered from version …**. That is your starting version.
+
+Git history, PRs, workflow runs and Foundry evaluation results are kept.
 
 ### 1. A good change passes before merge
 

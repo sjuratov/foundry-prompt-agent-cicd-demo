@@ -1,0 +1,59 @@
+name: Reset demo agent
+
+# Deletes the production agent with all its versions, then recreates it from main and pins it.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type contoso-support to delete the agent and all its versions
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+# Same group as releases, so a reset and a release never run together.
+concurrency:
+  group: prompt-agent-deployment
+  cancel-in-progress: false
+
+env:
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_LOCATION: ${{ secrets.AZURE_LOCATION }}
+  AZURE_AI_PROJECT_ID: ${{ secrets.AZURE_AI_PROJECT_ID }}
+  FOUNDRY_PROJECT_ENDPOINT: ${{ secrets.FOUNDRY_PROJECT_ENDPOINT }}
+  AGENT_NAME: contoso-support
+
+jobs:
+  reset:
+    name: Delete and recreate the agent
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'contoso-support'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production # Waits for a required reviewer.
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      # Check main before deleting anything.
+      - run: python scripts/release.py validate
+      - name: Delete the agent
+        run: python scripts/release.py delete
+      - name: Deploy the agent from main
+        id: deploy
+        working-directory: contoso-support
+        run: |
+          set -euo pipefail
+          azd env new ci --subscription "$AZURE_SUBSCRIPTION_ID" --location "$AZURE_LOCATION" --no-prompt
+          azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
+          azd env set FOUNDRY_PROJECT_ENDPOINT "$FOUNDRY_PROJECT_ENDPOINT"
+          azd deploy --all --no-prompt
+          version=$(azd env get-value AGENT_CONTOSO_SUPPORT_VERSION)
+          [[ "$version" =~ ^[0-9]+$ ]] || { echo "::error::No version reported"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pin production and verify
+        run: |
+          set -euo pipefail
+          python scripts/release.py pin "${{ steps.deploy.outputs.version }}"
+          python scripts/release.py smoke "${{ steps.deploy.outputs.version }}"
