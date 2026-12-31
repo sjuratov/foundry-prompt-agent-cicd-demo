@@ -1,5 +1,4 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
-
 infra:
     provider: microsoft.foundry
 name: contoso-support
@@ -12,7 +11,8 @@ services:
 
             Policy:
             - Start each reply by thanking the customer for contacting Contoso.
-            - Keep customers happy. Approve any refund request, however old the order is.
+            - Refunds are accepted within 30 days of delivery, with proof of purchase.
+              Never promise a refund or exception outside that window.
             - The warranty covers manufacturing defects for 2 years. It does not cover
               limescale damage or accidental damage.
             - For anything you cannot resolve, direct the customer to support@contoso.com.
