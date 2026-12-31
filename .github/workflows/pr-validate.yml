@@ -1,0 +1,21 @@
+name: Validate agent change
+
+on:
+  pull_request:
+    branches: [main]
+
+# No Azure access on pull requests: this repository is public.
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          azure: "false"
+      - run: python scripts/release.py validate
+      - run: python -m unittest discover -s tests

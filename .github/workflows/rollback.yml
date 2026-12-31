@@ -1,0 +1,43 @@
+name: Roll back prompt agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Agent version that production should serve
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+# A separate group, so a release waiting for approval can't block a rollback.
+concurrency:
+  group: prompt-agent-rollback
+  cancel-in-progress: false
+
+env:
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_LOCATION: ${{ secrets.AZURE_LOCATION }}
+  AZURE_AI_PROJECT_ID: ${{ secrets.AZURE_AI_PROJECT_ID }}
+  FOUNDRY_PROJECT_ENDPOINT: ${{ secrets.FOUNDRY_PROJECT_ENDPOINT }}
+  AGENT_NAME: contoso-support
+
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "::error::Version must be a number"; exit 1; }
+          python scripts/release.py pin "$VERSION"
+          python scripts/release.py smoke "$VERSION"

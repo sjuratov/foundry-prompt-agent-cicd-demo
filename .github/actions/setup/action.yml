@@ -1,0 +1,34 @@
+name: Set up release tooling
+description: Install Python dependencies and, when azure is true, azd plus a GitHub OIDC sign-in.
+
+inputs:
+  azure:
+    description: Install azd and sign in to Azure.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      run: pip install --quiet -r requirements.txt
+    - if: inputs.azure == 'true'
+      uses: Azure/setup-azd@v2
+      with:
+        version: "1.41.0"
+    - if: inputs.azure == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        for key in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID \
+          AZURE_LOCATION AZURE_AI_PROJECT_ID FOUNDRY_PROJECT_ENDPOINT; do
+          if [[ -z "${!key}" ]]; then
+            echo "::error::Missing repository secret: $key"
+            exit 1
+          fi
+        done
+        azd extension install microsoft.foundry --version 1.5.0 --force --no-prompt
+        azd auth login --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID" \
+          --federated-credential-provider github --no-prompt
