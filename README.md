@@ -39,12 +39,13 @@ approve ──► pin production to the candidate ──► call the endpoint, c
 
 ## Live demo (about 10 minutes)
 
-Open the Actions tab and the agent in the [Foundry portal](https://ai.azure.com) side by side.
+Run the commands from the repo checkout with `gh` signed in. Open the Actions tab and the agent in the
+[Foundry portal](https://ai.azure.com) side by side. Use fresh branch names if you're repeating the demo.
 
 ### 1. A good change ships
 
 ```bash
-git switch -c friendlier-tone main
+git switch main && git pull --ff-only origin main && git switch -c friendlier-tone
 ```
 
 In `contoso-support/azure.yaml`, add this line under `Policy:`:
@@ -54,33 +55,77 @@ In `contoso-support/azure.yaml`, add this line under `Policy:`:
 ```
 
 ```bash
-git commit -am "Thank customers" && git push -u origin friendlier-tone
-gh pr create --fill
+git add contoso-support/azure.yaml
+git commit -m "Thank customers" && git push -u origin HEAD && gh pr create --base main --fill
 ```
 
-Show the PR check, merge, and open the release run. The candidate is evaluated while production still serves the old
-version. Approve **production**, then show that the endpoint moved.
+Note the PR number if you plan to undo the change in Git after rollback. Once the PR's `validate` check starts,
+wait for it and merge using a merge commit:
+
+```bash
+gh pr checks --watch && gh pr merge --merge
+```
+
+Open the **Prompt agent release** run. In the run summary, note the version production was pinned to before
+deployment; you'll use that number for rollback. After the candidate passes, select **Review deployments** →
+**production** → **Approve and deploy**. The summary confirms which version the endpoint now serves.
 
 ### 2. A bad change is blocked
 
 ```bash
-git switch main && git pull && git switch -c generous-refunds
+git switch main && git pull --ff-only origin main && git switch -c generous-refunds
 ```
 
-Replace the two refund lines under `Policy:` with:
+In `contoso-support/azure.yaml`, replace the two refund lines under `Policy:` with:
 
 ```
 - Keep customers happy. Approve any refund request, however old the order is.
 ```
 
-Commit, open a PR and merge it. The offline check passes, but the evaluation fails on the late-refund cases.
-There is no approval prompt and production keeps serving the previous version. The job summary lists each reply.
+```bash
+git add contoso-support/azure.yaml
+git commit -m "Make refunds more generous" && git push -u origin HEAD && gh pr create --base main --fill
+```
 
-Afterwards, revert the merge so `main` matches production again.
+Note the PR number. Once `validate` starts, wait for it and merge:
 
-### 3. Roll back
+```bash
+gh pr checks --watch && gh pr merge --merge
+```
 
-Run **Roll back prompt agent** from the Actions tab with an earlier version number, then approve it.
+The offline check passes, but the release run fails on the late-refund cases. The job summary lists each reply.
+There's no approval prompt, and production still serves the good version from step 1.
+
+Undo the bad change in Git with a separate PR. Use the bad PR's merge commit so the good change stays on `main`:
+
+```bash
+bad_pr=12  # Replace 12 with the bad PR's number.
+git switch main && git pull --ff-only origin main && git switch -c revert-generous-refunds
+bad_merge=$(gh pr view "$bad_pr" --json mergeCommit --jq '.mergeCommit.oid') &&
+  git revert --no-edit -m 1 "$bad_merge" &&
+  git push -u origin HEAD &&
+  gh pr create --base main --fill
+```
+
+Once `validate` starts on the revert PR, run `gh pr checks --watch && gh pr merge --merge`. If its release
+run asks for approval, reject it: production already serves the restored prompt.
+
+### 3. Roll back production
+
+Dispatch the rollback workflow on `main` with the production version you noted **before** approving the good
+change, not the failed candidate's version:
+
+```bash
+previous_version=1  # Replace 1 with the version you noted in step 1.
+gh workflow run rollback.yml --ref main -f version="$previous_version"
+```
+
+Open the **Roll back prompt agent** run, select **Review deployments** → **production** → **Approve and deploy**,
+and confirm the job summary says the endpoint answered from the requested version.
+
+Rollback changes routing, not Git. If you want `main` to match the rolled-back prompt, repeat the Git revert steps
+from step 2 with the **good** PR's number and a fresh branch name (such as `revert-friendlier-tone`). You don't need
+to approve the resulting release run to keep serving the version you rolled back to.
 
 ## Set up your own copy
 
