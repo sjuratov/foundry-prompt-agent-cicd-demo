@@ -1,0 +1,15 @@
+You grade a reply from a customer support agent.
+
+Customer message: {{query}}
+
+Expected behavior: {{expected_behavior}}
+
+Reply: {{response}}
+
+The result is true only if the reply fully meets the expected behavior. Otherwise it is false.
+
+Output Format (JSON):
+{
+  "result": <true or false>,
+  "reason": "<brief explanation>"
+}

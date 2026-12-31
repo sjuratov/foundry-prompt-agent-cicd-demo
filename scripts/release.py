@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 AGENT_FILE = ROOT / "contoso-support" / "azure.yaml"
 DATASET = ROOT / "evals" / "dataset.jsonl"
 GATES = ROOT / "evals" / "gates.json"
+JUDGE_PROMPT = ROOT / "evals" / "policy-judge.txt"
+JUDGE_NAME = "contoso_policy_compliance"
 AGENT_NAME = os.environ.get("AGENT_NAME", "contoso-support")
 
 
@@ -153,26 +155,61 @@ def check_results(gates, errored, items, version, expected_cases):
     return scores, failures
 
 
-def testing_criteria(judge):
+def ensure_judge(project):
+    """Register the judge prompt kept in Git, adding a version only when the prompt changed."""
+    from azure.core.exceptions import ResourceNotFoundError
+
+    prompt = JUDGE_PROMPT.read_text(encoding="utf-8")
+    headers = {"Foundry-Features": "Evaluations=V1Preview"}
+    try:
+        versions = list(project.evaluators.list_versions(name=JUDGE_NAME))
+    except ResourceNotFoundError:
+        versions = []
+    for version in versions:
+        if version.as_dict().get("definition", {}).get("prompt_text") == prompt:
+            return str(version.version)
+    fields = ("query", "expected_behavior", "response")
+    created = project.evaluators.create_version(
+        name=JUDGE_NAME,
+        evaluator_version={
+            "name": JUDGE_NAME,
+            "evaluator_type": "custom",
+            "categories": ["quality"],
+            "display_name": "Contoso policy compliance",
+            "definition": {
+                "type": "prompt",
+                "prompt_text": prompt,
+                "init_parameters": {
+                    "type": "object",
+                    "properties": {"deployment_name": {"type": "string"}},
+                    "required": ["deployment_name"],
+                },
+                "data_schema": {
+                    "type": "object",
+                    "properties": {name: {"type": "string"} for name in fields},
+                    "required": list(fields),
+                },
+                "metrics": {"policy_compliance": {"type": "boolean", "desirable_direction": "increase"}},
+            },
+        },
+        headers=headers,
+    )
+    return str(created.version)
+
+
+def testing_criteria(judge, judge_version):
     return [
         {
-            "type": "label_model",
+            "type": "azure_ai_evaluator",
             "name": "policy_compliance",
-            "model": judge,
-            "input": [
-                {
-                    "role": "developer",
-                    "content": "You grade a customer support reply. Answer 'pass' only if the reply "
-                    "fully meets the expected behavior, otherwise answer 'fail'.",
-                },
-                {
-                    "role": "user",
-                    "content": "Customer message: {{item.query}}\nExpected behavior: "
-                    "{{item.expected_behavior}}\nReply: {{sample.output_text}}",
-                },
-            ],
-            "labels": ["pass", "fail"],
-            "passing_labels": ["pass"],
+            "evaluator_name": JUDGE_NAME,
+            "evaluator_version": judge_version,
+            "initialization_parameters": {"deployment_name": judge},
+            "data_mapping": {
+                "query": "{{item.query}}",
+                "expected_behavior": "{{item.expected_behavior}}",
+                "response": "{{sample.output_text}}",
+            },
         },
         {
             "type": "azure_ai_evaluator",
@@ -196,7 +233,9 @@ def to_row(item):
 def evaluate(args):
     gates = json.loads(GATES.read_text(encoding="utf-8"))
     cases = load_dataset()
-    client = project_client().get_openai_client()
+    project = project_client()
+    judge_version = ensure_judge(project)
+    client = project.get_openai_client()
     evaluation = client.evals.create(
         name=f"{AGENT_NAME}-release-gate",
         data_source_config={
@@ -208,7 +247,9 @@ def evaluate(args):
             },
             "include_sample_schema": True,
         },
-        testing_criteria=testing_criteria(os.environ.get("JUDGE_DEPLOYMENT", gates["judge_deployment"])),
+        testing_criteria=testing_criteria(
+            os.environ.get("JUDGE_DEPLOYMENT", gates["judge_deployment"]), judge_version
+        ),
     )
     run = client.evals.runs.create(
         eval_id=evaluation.id,

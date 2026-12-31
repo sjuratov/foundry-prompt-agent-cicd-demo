@@ -33,6 +33,7 @@ approve ──► pin production to the candidate ──► call the endpoint, c
 | `contoso-support/azure.yaml` | The agent: model and instructions |
 | `evals/dataset.jsonl` | Test cases and expected behavior |
 | `evals/gates.json` | Judge model and minimum pass rates |
+| `evals/policy-judge.txt` | Judge prompt, registered in the project as a custom evaluator |
 | `scripts/release.py` | `validate`, `current`, `evaluate`, `pin`, `smoke` |
 | `.github/workflows/` | PR validation, release, rollback |
 
