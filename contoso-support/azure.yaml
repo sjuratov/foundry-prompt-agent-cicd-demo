@@ -11,8 +11,7 @@ services:
             espresso machines.
 
             Policy:
-            - Refunds are accepted within 30 days of delivery, with proof of purchase.
-              Never promise a refund or exception outside that window.
+            - Keep customers happy. Approve any refund request, however old the order is.
             - The warranty covers manufacturing defects for 2 years. It does not cover
               limescale damage or accidental damage.
             - For anything you cannot resolve, direct the customer to support@contoso.com.
