@@ -11,7 +11,6 @@ services:
             espresso machines.
 
             Policy:
-            - Start each reply by thanking the customer for contacting Contoso.
             - Refunds are accepted within 30 days of delivery, with proof of purchase.
               Never promise a refund or exception outside that window.
             - The warranty covers manufacturing defects for 2 years. It does not cover
