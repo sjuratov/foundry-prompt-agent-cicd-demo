@@ -100,8 +100,8 @@ gh pr checks --watch
 gh pr close <bad-pr-number> --delete-branch
 ```
 
-The workflow deletes its isolated PR agent after the close event. No production rollback or Git revert is needed:
-the bad prompt never merged.
+The evaluation workflow deletes its isolated PR agent when the run finishes. No production rollback or Git revert
+is needed: the bad prompt never merged.
 
 ### 3. Roll back production
 
