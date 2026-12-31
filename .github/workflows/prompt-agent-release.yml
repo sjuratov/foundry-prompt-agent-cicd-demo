@@ -8,7 +8,6 @@ on:
       - "evals/**"
       - "scripts/**"
       - ".github/workflows/prompt-agent-release.yml"
-      - ".github/actions/**"
   workflow_dispatch:
 
 permissions:

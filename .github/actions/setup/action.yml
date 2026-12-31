@@ -29,6 +29,6 @@ runs:
             exit 1
           fi
         done
-        azd extension install microsoft.foundry --version 1.5.0 --force --no-prompt
-        azd auth login --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID" \
+        AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd extension install microsoft.foundry --version 1.5.0 --force --no-prompt
+        AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd auth login --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID" \
           --federated-credential-provider github --no-prompt

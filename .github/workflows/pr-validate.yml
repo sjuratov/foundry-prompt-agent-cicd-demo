@@ -3,6 +3,7 @@ name: Validate agent change
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
 
 # No Azure access on pull requests: this repository is public.
 permissions:
@@ -10,6 +11,7 @@ permissions:
 
 jobs:
   validate:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -1,0 +1,102 @@
+name: Evaluate candidate prompt
+
+on:
+  workflow_run:
+    workflows: ["Validate agent change"]
+    types: [completed]
+
+# This privileged workflow runs only from the default branch. It reads only the PR's
+# agent YAML, then builds a sanitized azd project using the trusted helper on main.
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+  pull-requests: read
+
+concurrency:
+  group: prompt-agent-pr-${{ github.event.workflow_run.pull_requests[0].number }}
+  cancel-in-progress: true
+
+env:
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_LOCATION: ${{ secrets.AZURE_LOCATION }}
+  AZURE_AI_PROJECT_ID: ${{ secrets.AZURE_AI_PROJECT_ID }}
+  FOUNDRY_PROJECT_ENDPOINT: ${{ secrets.FOUNDRY_PROJECT_ENDPOINT }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  evaluate:
+    name: Evaluate candidate prompt
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.pull_requests[0].number != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out trusted pipeline code from main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Validate PR and read candidate definition
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr='${{ github.event.workflow_run.pull_requests[0].number }}'
+          [[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::Missing pull request number"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" > "$RUNNER_TEMP/pr.json"
+          python - "$RUNNER_TEMP/pr.json" <<'PY'
+          import json, os, sys
+          pr = json.load(open(sys.argv[1], encoding="utf-8"))
+          if pr["base"]["ref"] != "main":
+              raise SystemExit("PR does not target main")
+          if pr["head"]["repo"] is None or pr["head"]["repo"]["full_name"].lower() != os.environ["GITHUB_REPOSITORY"].lower():
+              raise SystemExit("Fork PRs cannot access the Foundry project")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"sha={pr['head']['sha']}\n")
+          PY
+          state=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$RUNNER_TEMP/pr.json")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [[ "$state" == 'closed' ]]; then
+            echo "::notice::PR is closed; evaluating the trusted baseline only to prepare cleanup."
+            cp contoso-support/azure.yaml "$RUNNER_TEMP/pr-azure.yaml"
+          else
+            sha=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"]["sha"])' "$RUNNER_TEMP/pr.json")
+            gh api "repos/$GITHUB_REPOSITORY/contents/contoso-support/azure.yaml?ref=$sha" \
+              --jq .content | base64 --decode > "$RUNNER_TEMP/pr-azure.yaml"
+          fi
+          agent="contoso-support-pr-$pr"
+          echo "agent=$agent" >> "$GITHUB_OUTPUT"
+          python scripts/prepare_candidate.py --source "$RUNNER_TEMP/pr-azure.yaml" \
+            --agent-name "$agent" --output "$RUNNER_TEMP/candidate"
+      - uses: ./.github/actions/setup
+        if: steps.candidate.outputs.state == 'open' || steps.candidate.outputs.state == 'closed'
+      - name: Deploy candidate to an isolated Foundry agent
+        id: deploy
+        if: steps.candidate.outputs.state == 'open'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd env new "pr-${{ github.event.workflow_run.pull_requests[0].number }}" \
+            --subscription "$AZURE_SUBSCRIPTION_ID" --location "$AZURE_LOCATION" --no-prompt
+          AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
+          AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd env set FOUNDRY_PROJECT_ENDPOINT "$FOUNDRY_PROJECT_ENDPOINT"
+          AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd deploy --all --no-prompt
+          service=$(printf '%s' '${{ steps.candidate.outputs.agent }}' | tr '[:lower:]-' '[:upper:]_')
+          version=$(AZURE_DEV_USER_AGENT=microsoft_foundry_skill azd env get-value "AGENT_${service}_VERSION")
+          [[ "$version" =~ ^[0-9]+$ ]] || { echo "::error::Could not determine candidate version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Deployed isolated candidate **${{ steps.candidate.outputs.agent }}**, version **$version**." >> "$GITHUB_STEP_SUMMARY"
+      - name: Evaluate the exact candidate version
+        if: steps.candidate.outputs.state == 'open'
+        env:
+          AGENT_NAME: ${{ steps.candidate.outputs.agent }}
+        run: python scripts/release.py evaluate "${{ steps.deploy.outputs.version }}"
+      - name: Delete the isolated agent after its PR closes
+        if: steps.candidate.outputs.state == 'closed'
+        env:
+          AGENT_NAME: ${{ steps.candidate.outputs.agent }}
+        run: python scripts/delete_candidate.py "$AGENT_NAME"

@@ -8,23 +8,24 @@ The agent, `contoso-support`, answers customers of a fictional espresso machine 
 
 ```
 pull request ──► validate (offline, no Azure access)
-     │ merge
-     ▼
-deploy candidate ──► check production is still pinned ──► evaluate that exact version
-     │ pass                                                        │ fail: stop, production unchanged
-     ▼
-approve ──► pin production to the candidate ──► call the endpoint, confirm the version
+     │
+     └── trusted workflow deploys prompt to isolated PR agent ──► evaluate exact version
+                 pass: merge ──► deploy production candidate ──► approve ──► promote
+                 fail: block merge; production agent is untouched
+
+emergency rollback ──► pin earlier version ──► verify ──► open PR syncing azure.yaml to that version
 ```
 
 ## What it adds to the article
 
 | Article | This demo |
 |---|---|
-| Green run means the CLI call exited cleanly | Six policy cases are graded; all must pass |
+| Push to main, then a CLI call | PR candidate deploys to an isolated agent; six policy cases must pass before merge |
 | Runner doesn't keep the deployed version | Version is read from `azd` and passed between jobs |
 | Endpoint follows `@latest` unless you pin it | Pipeline refuses to deploy while unpinned |
 | Publish by hand in the portal | Approval gate, then promotion by script |
 | Smoke call doesn't prove which version answered | Checks `agent_reference.version` in the response |
+| Rollback is only an endpoint change | Rollback opens a PR syncing the Git prompt to the selected version |
 
 ## Files
 
@@ -35,6 +36,8 @@ approve ──► pin production to the candidate ──► call the endpoint, c
 | `evals/gates.json` | Judge model and minimum pass rates |
 | `evals/policy-judge.txt` | Judge prompt, registered in the project as a custom evaluator |
 | `scripts/release.py` | `validate`, `current`, `evaluate`, `pin`, `smoke` |
+| `scripts/prepare_candidate.py` | Builds a restricted isolated-agent project from the PR's prompt |
+| `scripts/sync_version.py` | Fetches an exact Foundry version's model and instructions into Git |
 | `.github/workflows/` | PR validation, release, rollback |
 
 ## Live demo (about 10 minutes)
@@ -42,7 +45,7 @@ approve ──► pin production to the candidate ──► call the endpoint, c
 Run the commands from the repo checkout with `gh` signed in. Open the Actions tab and the agent in the
 [Foundry portal](https://ai.azure.com) side by side. Use fresh branch names if you're repeating the demo.
 
-### 1. A good change ships
+### 1. A good change passes before merge
 
 ```bash
 git switch main && git pull --ff-only origin main && git switch -c friendlier-tone
@@ -59,18 +62,19 @@ git add contoso-support/azure.yaml
 git commit -m "Thank customers" && git push -u origin HEAD && gh pr create --base main --fill
 ```
 
-Note the PR number if you plan to undo the change in Git after rollback. Once the PR's `validate` check starts,
-wait for it and merge using a merge commit:
+Wait for `validate` and `Evaluate candidate prompt`. The latter creates a separate
+`contoso-support-pr-<PR>` agent and evaluates that exact version. It does not change production. Once both checks
+pass, merge using a merge commit:
 
 ```bash
 gh pr checks --watch && gh pr merge --merge
 ```
 
-Open the **Prompt agent release** run. In the run summary, note the version production was pinned to before
-deployment; you'll use that number for rollback. After the candidate passes, select **Review deployments** →
-**production** → **Approve and deploy**. The summary confirms which version the endpoint now serves.
+Open the **Prompt agent release** run. After its candidate passes, select **Review deployments** → **production** →
+**Approve and deploy**. The summary confirms which version the endpoint now serves. Note the version number for the
+rollback demo.
 
-### 2. A bad change is blocked
+### 2. A bad change is blocked before merge
 
 ```bash
 git switch main && git pull --ff-only origin main && git switch -c generous-refunds
@@ -87,45 +91,35 @@ git add contoso-support/azure.yaml
 git commit -m "Make refunds more generous" && git push -u origin HEAD && gh pr create --base main --fill
 ```
 
-Note the PR number. Once `validate` starts, wait for it and merge:
+Wait for the offline `validate` check. The trusted candidate workflow evaluates this prompt on the isolated PR agent;
+the late-refund cases fail, so `Evaluate candidate prompt` fails. `main` and the production agent stay unchanged.
+Close the PR after reviewing the failure:
 
 ```bash
-gh pr checks --watch && gh pr merge --merge
+gh pr checks --watch
+gh pr close <bad-pr-number> --delete-branch
 ```
 
-The offline check passes, but the release run fails on the late-refund cases. The job summary lists each reply.
-There's no approval prompt, and production still serves the good version from step 1.
-
-Undo the bad change in Git with a separate PR. Use the bad PR's merge commit so the good change stays on `main`:
-
-```bash
-bad_pr=12  # Replace 12 with the bad PR's number.
-git switch main && git pull --ff-only origin main && git switch -c revert-generous-refunds
-bad_merge=$(gh pr view "$bad_pr" --json mergeCommit --jq '.mergeCommit.oid') &&
-  git revert --no-edit -m 1 "$bad_merge" &&
-  git push -u origin HEAD &&
-  gh pr create --base main --fill
-```
-
-Once `validate` starts on the revert PR, run `gh pr checks --watch && gh pr merge --merge`. If its release
-run asks for approval, reject it: production already serves the restored prompt.
+The workflow deletes its isolated PR agent after the close event. No production rollback or Git revert is needed:
+the bad prompt never merged.
 
 ### 3. Roll back production
 
-Dispatch the rollback workflow on `main` with the production version you noted **before** approving the good
-change, not the failed candidate's version:
+For an emergency rollback, dispatch the rollback workflow on `main` with an earlier, known-good version. For example,
+use the version you noted before approving the good change:
 
 ```bash
 previous_version=1  # Replace 1 with the version you noted in step 1.
 gh workflow run rollback.yml --ref main -f version="$previous_version"
 ```
 
-Open the **Roll back prompt agent** run, select **Review deployments** → **production** → **Approve and deploy**,
-and confirm the job summary says the endpoint answered from the requested version.
+Open the **Roll back prompt agent** run, select **Review deployments** → **production** → **Approve and deploy**.
+It pins and smoke-tests that version, then opens a PR with the matching model and instructions from that exact
+Foundry version. Review and merge the PR after its candidate evaluation passes.
 
-Rollback changes routing, not Git. If you want `main` to match the rolled-back prompt, repeat the Git revert steps
-from step 2 with the **good** PR's number and a fresh branch name (such as `revert-friendlier-tone`). You don't need
-to approve the resulting release run to keep serving the version you rolled back to.
+This keeps `main` aligned with production while preserving review and evaluation. The subsequent release run may
+create a new version with the same definition; leave its promotion unapproved if production already serves the
+selected rollback version.
 
 ## Set up your own copy
 
@@ -140,9 +134,10 @@ to approve the resulting release run to keep serving the version you rolled back
    export FOUNDRY_PROJECT_ENDPOINT=https://<account>.services.ai.azure.com/api/projects/<project>
    python scripts/release.py pin 1
    ```
-4. Create an Entra app with two GitHub federated credentials, for `ref:refs/heads/main` and
-   `environment:production`. Read your repository's subject prefix with
-   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Assign it:
+4. Create an Entra app with GitHub federated credentials for `ref:refs/heads/main` and
+   `environment:production`. The trusted PR evaluation runs as a `workflow_run` from `main`, not in the PR
+   workflow, so it reuses the main-branch credential and does not expose Azure access to PR code. Read your
+   repository's subject prefix with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Assign it:
    - **Foundry User** on the project, to deploy, evaluate and promote.
    - **Cognitive Services OpenAI User** on the Foundry account, because the evaluation judge calls a model
      deployment as the pipeline identity. The article's smoke check doesn't need this role.
@@ -150,6 +145,8 @@ to approve the resulting release run to keep serving the version you rolled back
    `AZURE_AI_PROJECT_ID` and `FOUNDRY_PROJECT_ENDPOINT`. The article uses variables; secrets keep these IDs masked in
    the logs of a public repository.
 6. Create a `production` environment with a required reviewer, limited to `main`.
+7. Protect `main` and require both `validate` and `Evaluate candidate prompt` checks. Same-repository PRs are
+   evaluated in a trusted `workflow_run`; fork PRs are refused because they cannot be given Foundry access.
 
 ## Limits
 
