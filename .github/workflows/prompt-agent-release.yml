@@ -39,7 +39,7 @@ jobs:
       previous: ${{ steps.production.outputs.version }}
       version: ${{ steps.deploy.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
       - run: python scripts/release.py validate
       - name: Record pinned production version
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 15
     environment: production # Waits for a required reviewer.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
       - name: Pin production to the evaluated version
         run: >-

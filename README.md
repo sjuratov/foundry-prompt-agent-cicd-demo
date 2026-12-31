@@ -96,8 +96,11 @@ Run **Roll back prompt agent** from the Actions tab with an earlier version numb
    python scripts/release.py pin 1
    ```
 4. Create an Entra app with two GitHub federated credentials, for `ref:refs/heads/main` and
-   `environment:production`, and give it **Foundry User** on the project. Read your repository's subject prefix with
-   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
+   `environment:production`. Read your repository's subject prefix with
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Assign it:
+   - **Foundry User** on the project, to deploy, evaluate and promote.
+   - **Cognitive Services OpenAI User** on the Foundry account, because the evaluation judge calls a model
+     deployment as the pipeline identity. The article's smoke check doesn't need this role.
 5. Add the repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_LOCATION`,
    `AZURE_AI_PROJECT_ID` and `FOUNDRY_PROJECT_ENDPOINT`. The article uses variables; secrets keep these IDs masked in
    the logs of a public repository.
