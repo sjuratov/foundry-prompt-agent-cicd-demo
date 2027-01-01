@@ -38,7 +38,8 @@ delivery with proof of purchase.
 | `scripts/release.py` | `validate`, `current`, `evaluate`, `pin`, `smoke` |
 | `scripts/prepare_candidate.py` | Builds a restricted isolated-agent project from the PR's prompt |
 | `scripts/sync_version.py` | Fetches an exact Foundry version's model and instructions into Git |
-| `.github/workflows/` | PR validation, candidate evaluation, release, rollback, demo reset |
+| `.github/workflows/` | Bootstrap, PR validation, candidate evaluation, release, rollback, demo reset |
+| [`.github/skills/run-foundry-demo/SKILL.md`](.github/skills/run-foundry-demo/SKILL.md) | Copilot skill for guided setup and running the demo |
 
 ## Run the demo
 
@@ -58,6 +59,26 @@ cd foundry-prompt-agent-cicd-demo
 Run `gh auth status` to check your GitHub login. If you're not signed in, run `gh auth login`. Keep the repo's
 **Pull requests** and **Actions** tabs handy: the PR shows whether you can merge, while Actions shows the
 workflow runs and their logs.
+
+**Run with Copilot:** Open Copilot in this checkout and say **“Run the Foundry demo.”** The repo's
+`run-foundry-demo` skill checks the target repo, asks for the existing Foundry project if setup is needed,
+and guides you through bootstrap, the good and bad PRs, and optional rollback. For a new copy, the initial
+Azure and GitHub setup needs accounts with permission to configure the project and repository. The skill
+won't approve deployments on your behalf or delete an existing agent.
+
+### Bootstrap a project without the demo agent
+
+An existing Foundry project is the starting point, not an existing agent. If this is your own copy, complete
+[the one-time setup below](#set-up-your-own-copy) before dispatching the workflow.
+
+1. Run `gh workflow run bootstrap-demo.yml --ref main` or select **Actions → Bootstrap demo agent → Run workflow**.
+2. Open that run, then select **Review deployments → production → Approve and deploy** when prompted.
+3. Wait for **Demo baseline** in the run's **Summary** and record its version. The workflow creates and pins
+   `contoso-support` from `main` only if the agent is missing, then smoke-tests and evaluates that exact
+   version. If a matching pinned agent already exists, it verifies that version without redeploying.
+
+If bootstrap reports an unpinned agent or a definition that doesn't match `main`, resolve that difference
+before proceeding. Use the reset workflow only if you explicitly want to delete all prior versions.
 
 ### What the two PR checks mean
 
@@ -200,33 +221,26 @@ and open demo PRs from branches in it, not from an unconfigured fork against the
    needs **Storage Blob Data Contributor** on the account.
 2. Change the model in `contoso-support/azure.yaml` and `judge_deployment` in `evals/gates.json`. The project
    endpoint comes from the `azd` environment, so it isn't in Git.
-3. Using an authenticated Azure account, deploy the agent once (`azd deploy` in `contoso-support`). Then,
-   from the repository root, install the Python dependencies and pin the version reported by that deployment:
-   ```bash
-   pip install -r requirements.txt
-   export FOUNDRY_PROJECT_ENDPOINT='https://ACCOUNT.services.ai.azure.com/api/projects/PROJECT'
-   printf 'Version reported by the initial deployment: '
-   read -r initial_version
-   python scripts/release.py pin "$initial_version"
-   ```
-   Replace `ACCOUNT` and `PROJECT` with your Foundry account and project names.
-4. Create an Entra app with GitHub federated credentials for `ref:refs/heads/main` and
+3. Create an Entra app with [GitHub federated credentials](https://learn.microsoft.com/azure/developer/github/connect-from-azure-openid-connect)
+   for `ref:refs/heads/main` and
    `environment:production`. The trusted PR evaluation runs as a `workflow_run` from `main`, not in the PR
    workflow, so it reuses the main-branch credential and does not expose Azure access to PR code. Read your
    repository's subject prefix with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Assign it:
    - **Foundry User** on the project, to deploy, evaluate and promote.
    - **Cognitive Services OpenAI User** on the Foundry account, because the evaluation judge calls a model
      deployment as the pipeline identity. The article's smoke check doesn't need this role.
-5. Add the repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_LOCATION`,
+4. Add the repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_LOCATION`,
    `AZURE_AI_PROJECT_ID` and `FOUNDRY_PROJECT_ENDPOINT`. The article uses variables; secrets keep these IDs masked in
    the logs of a public repository.
-6. Create a `production` environment with a required reviewer, limited to `main`.
-7. Protect `main` and require both `validate` and the `Evaluate candidate prompt` commit status. The trusted
+5. Create a `production` environment with a required reviewer, limited to `main`.
+6. Protect `main` and require both `validate` and the `Evaluate candidate prompt` commit status. The trusted
    `workflow_run` posts that status to the exact PR commit after candidate evaluation; fork PRs are refused
    because they cannot be given Foundry access.
-8. For automatic rollback sync PRs, enable **Settings → Actions → General → Workflow permissions → Allow
+7. For automatic rollback sync PRs, enable **Settings → Actions → General → Workflow permissions → Allow
    GitHub Actions to create and approve pull requests**. If your repository doesn't allow this setting,
    keep it disabled and use the manual PR instructions in step 3 of the demo.
+8. Once those settings and the workflows are in place on `main`, run [bootstrap](#bootstrap-a-project-without-the-demo-agent).
+   Then start with the good-change exercise. No local `azd` deployment is required.
 
 ## Limits
 
