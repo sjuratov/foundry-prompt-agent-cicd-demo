@@ -1,0 +1,65 @@
+name: Bootstrap demo agent
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: prompt-agent-deployment
+  cancel-in-progress: false
+
+env:
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_LOCATION: ${{ secrets.AZURE_LOCATION }}
+  AZURE_AI_PROJECT_ID: ${{ secrets.AZURE_AI_PROJECT_ID }}
+  FOUNDRY_PROJECT_ENDPOINT: ${{ secrets.FOUNDRY_PROJECT_ENDPOINT }}
+  AGENT_NAME: contoso-support
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: python scripts/release.py validate
+      - name: Check for a matching baseline
+        id: baseline
+        run: |
+          set -euo pipefail
+          state=$(python scripts/bootstrap_state.py)
+          [[ "$state" == absent || "$state" =~ ^[0-9]+$ ]] || { echo "::error::Unexpected baseline state"; exit 1; }
+          echo "version=$state" >> "$GITHUB_OUTPUT"
+      - name: Deploy the initial agent
+        id: deploy
+        if: steps.baseline.outputs.version == 'absent'
+        working-directory: contoso-support
+        run: |
+          set -euo pipefail
+          azd env new ci --subscription "$AZURE_SUBSCRIPTION_ID" --location "$AZURE_LOCATION" --no-prompt
+          azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
+          azd env set FOUNDRY_PROJECT_ENDPOINT "$FOUNDRY_PROJECT_ENDPOINT"
+          azd deploy --all --no-prompt
+          version=$(azd env get-value AGENT_CONTOSO_SUPPORT_VERSION)
+          [[ "$version" =~ ^[0-9]+$ ]] || { echo "::error::No initial version reported"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pin the initial version
+        if: steps.baseline.outputs.version == 'absent'
+        env:
+          VERSION: ${{ steps.deploy.outputs.version }}
+        run: python scripts/release.py pin "$VERSION"
+      - name: Verify and evaluate the baseline
+        env:
+          VERSION: ${{ steps.deploy.outputs.version || steps.baseline.outputs.version }}
+        run: |
+          set -euo pipefail
+          python scripts/release.py smoke "$VERSION"
+          python scripts/release.py evaluate "$VERSION"
+          echo "Demo baseline on $GITHUB_SHA: version **$VERSION**." >> "$GITHUB_STEP_SUMMARY"
